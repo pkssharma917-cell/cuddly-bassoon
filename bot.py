@@ -1,13 +1,22 @@
 import asyncio
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import (Application, CommandHandler, CallbackQueryHandler,
-                          MessageHandler, filters, ContextTypes)
-from config import (TELEGRAM_TOKEN, OWNER_ID, OWNER_USERNAME,
-                    REFERRAL_BONUS, REFERRAL_JOIN_BONUS)
+from telegram.ext import (
+    Application, CommandHandler, CallbackQueryHandler,
+    MessageHandler, filters, ContextTypes
+)
+from config import (
+    TELEGRAM_TOKEN, OWNER_ID, OWNER_USERNAME,
+    REFERRAL_BONUS, REFERRAL_JOIN_BONUS
+)
 from account_manager import AccountManager
 from bomber import Bomber
 import credits as credit_store
-import giftcodes, referral, history, settings, users, fonts
+import giftcodes
+import referral
+import history
+import settings
+import users
+import fonts
 
 am = AccountManager()
 bomber = Bomber(am)
@@ -251,15 +260,74 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F("Button choose karein."), reply_markup=main_keyboard(uid))
         return
 
+    # ---------- Add WhatsApp: account name ----------
     if step == "await_account_name":
         aid = text.replace(" ", "_")
-        await update.message.reply_text(F("Chrome me QR scan karein..."))
-        loop = asyncio.get_event_loop()
-        ok, msg = await loop.run_in_executor(None, am.add_account, aid)
-        user_state.pop(uid, None)
-        await update.message.reply_text(F(f"{'✅' if ok else '❌'} {msg}"), reply_markup=main_keyboard(uid))
+        state["data"] = {"aid": aid}
+        state["step"] = "await_wa_phone"
+        user_state[uid] = state
+        await update.message.reply_text(
+            F("Ab WhatsApp number bhejein (country code ke saath, e.g. +919876543210):")
+        )
         return
 
+    # ---------- Add WhatsApp: phone number -> generate code ----------
+    if step == "await_wa_phone":
+        phone = text.strip()
+        if not phone.startswith("+"):
+            await update.message.reply_text(F("Number + se shuru ho (e.g. +91...)"))
+            return
+        aid = state["data"]["aid"]
+        state["data"]["phone"] = phone
+        state["step"] = "await_pairing_code"
+        user_state[uid] = state
+
+        await update.message.reply_text(F("Chrome khul raha hai, code generate ho raha hai..."))
+
+        loop = asyncio.get_event_loop()
+        ok, result = await loop.run_in_executor(None, am.generate_code, aid, phone)
+
+        if not ok:
+            user_state.pop(uid, None)
+            await update.message.reply_text(F(f"❌ Fail: {result}"), reply_markup=main_keyboard(uid))
+            return
+
+        state["data"]["expected_code"] = result
+        user_state[uid] = state
+
+        await update.message.reply_text(
+            F(f"🔑 Pairing code: {result}\n\n"
+              f"Ab phone par WhatsApp kholein → Settings → Linked Devices → "
+              f"Link with phone number → ye code enter karein.\n\n"
+              f"Code enter karne ke baad yahan 'DONE' likhein.")
+        )
+        return
+
+    # ---------- Add WhatsApp: user enters DONE ----------
+    if step == "await_pairing_code":
+        if text.strip().upper() != "DONE":
+            await update.message.reply_text(F("Code phone par enter karo, phir 'DONE' likho."))
+            return
+        aid = state["data"]["aid"]
+        user_state.pop(uid, None)
+
+        await update.message.reply_text(F("Login check ho raha hai..."))
+        loop = asyncio.get_event_loop()
+        ok, msg = await loop.run_in_executor(None, am.wait_login, aid, 180)
+
+        if ok:
+            await update.message.reply_text(
+                F(f"✅ Account '{aid}' login ho gaya!"),
+                reply_markup=main_keyboard(uid)
+            )
+        else:
+            await update.message.reply_text(
+                F(f"❌ Login fail: {msg}"),
+                reply_markup=main_keyboard(uid)
+            )
+        return
+
+    # ---------- Bomber: phone ----------
     if step == "await_phone":
         if not text.startswith("+"):
             await update.message.reply_text(F("Number + se shuru ho"))
@@ -270,6 +338,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F("💬 Message likhein:"))
         return
 
+    # ---------- Bomber: message ----------
     if step == "await_message":
         state["data"]["message"] = text
         state["step"] = "await_count"
@@ -277,6 +346,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"🔢 Kitne messages?\n💰 Credits: {credit_store.get_credits(uid)}"))
         return
 
+    # ---------- Bomber: count -> start ----------
     if step == "await_count":
         try:
             count = int(text)
@@ -323,6 +393,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         asyncio.create_task(prog())
         return
 
+    # ---------- Gift code ----------
     if step == "await_gift_code":
         user_state.pop(uid, None)
         ok, result = giftcodes.claim_code(uid, text)
@@ -334,6 +405,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"✅ {result} credits!"), reply_markup=main_keyboard(uid))
         return
 
+    # ---------- Transfer ----------
     if step == "await_transfer_target":
         try:
             t = int(text)
@@ -359,6 +431,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"{'✅' if ok else '❌'} {m}"), reply_markup=main_keyboard(uid))
         return
 
+    # ---------- Support ----------
     if step == "await_support_msg":
         user_state.pop(uid, None)
         try:
@@ -370,6 +443,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(F(f"❌ {e}"), reply_markup=main_keyboard(uid))
         return
 
+    # ---------- Admin: gift ----------
     if step == "admin_gift_credits" and is_owner(uid):
         try:
             c = int(text)
@@ -381,6 +455,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"🎁 {code} ({c}cr)"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: add credits ----------
     if step == "admin_add_credits_input" and is_owner(uid):
         try:
             p = text.split()
@@ -393,6 +468,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"✅ {t} +{a}. New: {nb}"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: broadcast ----------
     if step == "admin_broadcast_input" and is_owner(uid):
         user_state.pop(uid, None)
         u = users.all_users()
@@ -406,24 +482,28 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F(f"📢 Done. ✅ {sent} ❌ {failed}"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: set QR ----------
     if step == "admin_set_qr_url" and is_owner(uid):
         settings.set_value("upi_qr_url", text)
         user_state.pop(uid, None)
         await update.message.reply_text(F("✅ QR set"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: set UPI ----------
     if step == "admin_set_upi_id" and is_owner(uid):
         settings.set_value("upi_id", text)
         user_state.pop(uid, None)
         await update.message.reply_text(F("✅ UPI set"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: set price ----------
     if step == "admin_set_price_val" and is_owner(uid):
         settings.set_value("price_per_credit", text)
         user_state.pop(uid, None)
         await update.message.reply_text(F("✅ Price set"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: rename ----------
     if step == "admin_rename_input" and is_owner(uid):
         if "|" not in text:
             await update.message.reply_text(F("Format: key|name"))
@@ -434,6 +514,7 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(F("✅ Renamed"), reply_markup=admin_keyboard())
         return
 
+    # ---------- Admin: set texts ----------
     if step == "admin_set_texts_input" and is_owner(uid):
         if "|" not in text:
             await update.message.reply_text(F("Format: key|text"))
