@@ -1,0 +1,19 @@
+TELEGRAM_TOKEN = "9272452312:AAEJPEKp-XpRgs10OpJXT28O0qQtWbS8M2I"
+OWNER_ID = 8873176087
+OWNER_USERNAME = "@SAD_HACKERR"
+
+CHROME_PROFILE_BASE = "wa_profiles"
+WA_URL = "https://web.whatsapp.com/"
+
+CREDITS_FILE = "credits.json"
+GIFTCODES_FILE = "giftcodes.json"
+REFERRAL_FILE = "referral.json"
+HISTORY_FILE = "history.json"
+SETTINGS_FILE = "settings.json"
+ACCOUNTS_FILE = "accounts.json"
+USERS_FILE = "users.json"
+
+DEFAULT_CREDITS = 50
+MESSAGE_DELAY = 1.5
+REFERRAL_BONUS = 10
+REFERRAL_JOIN_BONUS = 5
